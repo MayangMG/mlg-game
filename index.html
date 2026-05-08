@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Aether Clutch: Mobile MLG</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        
+        /* UI Overlay */
+        #ui {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column; justify-content: space-between;
+        }
+
+        #stats { color: #0ff; padding: 20px; text-shadow: 0 0 10px #0ff; font-weight: bold; font-size: 1.2rem; }
+
+        /* Hotbar */
+        #hotbar {
+            pointer-events: auto; display: flex; justify-content: center; gap: 10px; margin-bottom: 20px;
+        }
+        .slot {
+            width: 50px; height: 50px; background: rgba(0,0,0,0.7); border: 2px solid #555;
+            display: flex; align-items: center; justify-content: center; color: white; font-size: 10px;
+        }
+        .slot.active { border-color: #0ff; box-shadow: 0 0 15px #0ff; }
+
+        /* Controls */
+        #controls {
+            position: absolute; bottom: 100px; width: 100%; display: flex;
+            justify-content: space-between; padding: 0 30px; box-sizing: border-box; pointer-events: auto;
+        }
+        .btn {
+            width: 80px; height: 80px; background: rgba(255,255,255,0.2);
+            border-radius: 50%; border: 2px solid #0ff; display: flex;
+            align-items: center; justify-content: center; color: #0ff; font-weight: bold;
+        }
+        #action-btn { background: rgba(0, 255, 255, 0.3); width: 100px; height: 100px; font-size: 1.2rem; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div id="stats">ALTITUDE: <span id="alt">500</span>m<br>SPEED: <span id="spd">0</span>m/s</div>
+    
+    <div id="controls">
+        <div class="btn" id="reset-btn">RESET</div>
+        <div class="btn" id="action-btn">CLUTCH</div>
+    </div>
+
+    <div id="hotbar">
+        <div class="slot active" id="slot-water">WATER</div>
+        <div class="slot" id="slot-mace">MACE</div>
+        <div class="slot">BOAT</div>
+        <div class="slot">SLIME</div>
+    </div>
+</div>
+
+<script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    // --- GAME CONFIG ---
+    let camera, scene, renderer;
+    let playerY = 200, velocityY = 0, gravity = -0.015;
+    let isGrounded = false;
+    let currentItem = 'water';
+    let particles = [];
+
+    init();
+    animate();
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050010);
+        scene.fog = new THREE.FogExp2(0x050010, 0.005);
+
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Lighting
+        const light = new THREE.PointLight(0x00ffff, 1, 100);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // Create the "Infinite" Pit
+        const wallGeo = new THREE.CylinderGeometry(20, 20, 1000, 32, 1, true);
+        const wallMat = new THREE.MeshPhongMaterial({ 
+            color: 0x111111, 
+            emissive: 0x220044,
+            side: THREE.BackSide,
+            wireframe: false
+        });
+        const walls = new THREE.Mesh(wallGeo, wallMat);
+        scene.add(walls);
+
+        // Neon Rings
+        for(let i = 0; i < 20; i++) {
+            const ringGeo = new THREE.TorusGeometry(19, 0.2, 16, 100);
+            const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = i * -50 + 100;
+            scene.add(ring);
+        }
+
+        // The Ground
+        const floorGeo = new THREE.PlaneGeometry(40, 40);
+        const floorMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = 0;
+        scene.add(floor);
+
+        // Input Listeners
+        document.getElementById('action-btn').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            tryClutch();
+        });
+
+        document.getElementById('reset-btn').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            resetGame();
+        });
+
+        window.addEventListener('resize', onWindowResize, false);
+    }
+
+    function tryClutch() {
+        if (isGrounded) return;
+
+        // Perfect timing window: if player is between 1m and 5m from ground
+        if (playerY < 6 && playerY > 0.5) {
+            successClutch();
+        } else {
+            console.log("Too early or too late!");
+        }
+    }
+
+    function successClutch() {
+        isGrounded = true;
+        velocityY = 0;
+        
+        // Visual Effect
+        const splashGeo = new THREE.CircleGeometry(5, 32);
+        const splashMat = new THREE.MeshBasicMaterial({ color: 0x00aaff, transparent: true, opacity: 0.8 });
+        const splash = new THREE.Mesh(splashGeo, splashMat);
+        splash.rotation.x = -Math.PI / 2;
+        splash.position.y = 0.1;
+        scene.add(splash);
+        
+        document.body.style.backgroundColor = "#005555";
+        setTimeout(() => document.body.style.backgroundColor = "#000", 100);
+        alert("MLG LANDED! Legendary Timing.");
+    }
+
+    function resetGame() {
+        playerY = 250;
+        velocityY = 0;
+        isGrounded = false;
+    }
+
+    function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        if (!isGrounded) {
+            velocityY += gravity;
+            playerY += velocityY;
+
+            // Check for death (hit ground without clutch)
+            if (playerY <= 1) {
+                if (!isGrounded) {
+                    playerY = 1;
+                    velocityY = 0;
+                    isGrounded = true;
+                    alert("WASTED. Missed the timing!");
+                    resetGame();
+                }
+            }
+        }
+
+        // Camera follow
+        camera.position.set(0, playerY + 2, 5);
+        camera.lookAt(0, playerY - 10, 0);
+
+        // Update UI
+        document.getElementById('alt').innerText = Math.max(0, Math.floor(playerY));
+        document.getElementById('spd').innerText = Math.abs(velocityY * 100).toFixed(1);
+
+        renderer.render(scene, camera);
+    }
+</script>
+</body>
+</html>
